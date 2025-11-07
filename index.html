@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>GPS走行ログ AR (画像版)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+    <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+    
+    <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar-nft.js"></script>
+    
+    <script src="https://unpkg.com/aframe-extras@7.2.0/dist/aframe-extras.min.js"></script>
+</head>
+
+<body style="margin: 0; overflow: hidden;">
+
+    <a-scene
+        vr-mode-ui="enabled: false"
+        arjs="sourceType: webcam; debugUIEnabled: false;"
+        renderer="logarithmicDepthBuffer: true">
+
+        <a-camera
+            gps-camera="rotation-reader"
+        >
+        </a-camera>
+
+        <a-image
+            id="ar-point-a"
+            src="./Index/Picture/point-a.png"
+            gps-entity-place="latitude: 38.106195; longitude: 140.041680"
+            scale="40 40 40" 
+            visible="false"
+        ></a-image>
+        
+        <a-image
+            id="ar-point-b"
+            src="./Index/Picture/point-b.png"
+            gps-entity-place="latitude: 38.106201; longitude: 140.040186"
+            scale="40 40 40"
+            visible="false"
+        ></a-image>
+        
+        <a-image
+            id="ar-point-c"
+            src="./Index/Picture/point-c.png"
+            gps-entity-place="latitude: 38.1075; longitude: 140.0410"
+            scale="40 40 40"
+            visible="false"
+        ></a-image>
+
+        </a-scene>
+
+
+    <script>
+        // ===================================
+        // ▼ 1. 設定項目
+        // ===================================
+
+        const GAS_WEB_APP_URL = "https://script.google.com/macros/s/....../exec"; // ★要変更
+        const LOG_INTERVAL_MS = 5000; 
+        const TRIGGER_DISTANCE_M = 30; 
+
+        // ★★★ id がHTML側の <a-image id="..."> と一致していることを確認 ★★★
+        const TARGET_POINTS = [
+          { name: 'ポイントA（長井駅）', lat: 38.106195, lon: 140.041680, id: 'ar-point-a' },
+          { name: 'ポイントB（市役所）', lat: 38.106201, lon: 140.040186, id: 'ar-point-b' },
+          { name: 'ポイントC', lat: 38.1075, lon: 140.0410, id: 'ar-point-c' }
+          // (...残り7個のポイントを同様に追加...)
+        ];
+
+        // ===================================
+        // ▼ 2. ユーティリティ関数 (変更なし)
+        // ===================================
+
+        function getUserId() {
+            let userId = localStorage.getItem('myWebArUserId');
+            if (!userId) {
+                userId = 'user_' + Date.now().toString(36) + Math.random().toString(36).substring(2);
+                localStorage.setItem('myWebArUserId', userId);
+            }
+            return userId;
+        }
+
+        function getDistance(lat1, lon1, lat2, lon2) {
+          const R = 6371e3; // 地球の半径 (メートル)
+          const dLat = (lat2 - lat1) * Math.PI / 180;
+          const dLon = (lon2 - lon1) * Math.PI / 180;
+          const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+          const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+          return R * c; // 距離 (メートル)
+        }
+
+        function sendDataToSheet(logType, lat, lon, pointName, distance) {
+          const userId = getUserId();
+          const formData = new FormData();
+          formData.append('userId', userId);
+          formData.append('logType', logType);
+          formData.append('latitude', lat);
+          formData.append('longitude', lon);
+          formData.append('pointName', pointName || '');
+          formData.append('distance', distance || '');
+
+          fetch(GAS_WEB_APP_URL, {
+            method: 'POST',
+            body: formData,
+            mode: 'no-cors'
+          })
+          .then(response => {
+            console.log('ログ送信:', logType, lat, lon, pointName);
+          })
+          .catch(error => {
+            console.error('シートへの送信エラー:', error);
+          });
+        }
+
+        // ===================================
+        // ▼ 3. メインのロガー (変更なし)
+        // ===================================
+
+        function masterLogger() {
+            const camera = document.querySelector('a-camera');
+            if (!camera) return;
+            const currentGps = camera.getAttribute('gps-camera');
+            if (!currentGps || !currentGps.latitude) {
+              console.log('GPS取得待機中...');
+              return; 
+            }
+            const { latitude, longitude } = currentGps;
+
+            let closestTarget = null;
+            let minDistance = Infinity;
+
+            for (const target of TARGET_POINTS) {
+                const distance = getDistance(latitude, longitude, target.lat, target.lon);
+                if (distance < minDistance) {
+                    minDistance = distance;
+                    closestTarget = target;
+                }
+            }
+            if (!closestTarget) return; 
+
+            if (minDistance <= TRIGGER_DISTANCE_M) {
+                sendDataToSheet('AR_ACTIVE', latitude, longitude, closestTarget.name, minDistance);
+                TARGET_POINTS.forEach(target => {
+                    const el = document.querySelector('#' + target.id);
+                    if (el) {
+                        el.setAttribute('visible', target.id === closestTarget.id);
+                    }
+                });
+            } else {
+                sendDataToSheet('DRIVING', latitude, longitude, null, null);
+                TARGET_POINTS.forEach(target => {
+                    const el = document.querySelector('#' + target.id);
+                    if (el) {
+                        el.setAttribute('visible', false);
+                    }
+                });
+            }
+        }
+
+        // ===================================
+        // ▼ 4. ロガーの起動 (変更なし)
+        // ===================================
+
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                console.log('走行ログの記録を開始します (間隔: ' + LOG_INTERVAL_MS + 'ms)');
+                setInterval(masterLogger, LOG_INTERVAL_MS);
+            }, 3000); 
+        });
+
+    </script>
+</body>
+</html>
